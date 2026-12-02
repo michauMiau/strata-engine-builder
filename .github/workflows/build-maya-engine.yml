@@ -61,15 +61,31 @@ jobs:
         if: steps.check.outputs.has_update == 'true'
         run: python3 -m pip install --quiet cmake ninja
 
+      - name: Resolve paths
+        id: paths
+        run: |
+          set -euo pipefail
+          # A glob cannot go into $GITHUB_OUTPUT and stay a glob, so resolve it here:
+          # python3.* differs by minor version on the runner. The CUDA toolkit root
+          # is the nvidia/cu13 dir; the cu13/bin/nvcc is what CMAKE_CUDA_COMPILER
+          # and find_package(CUDAToolkit) must see.
+          TK=$(echo "$PWD"/cuda-13.4/.venv/lib/python3.*/site-packages/nvidia/cu13)
+          [ -d "$TK/bin" ] || { echo "no nvcc under $TK" >&2; exit 1; }
+          echo "tk=$TK" >> "$GITHUB_OUTPUT"
+          echo "cmake=$(command -v cmake)" >> "$GITHUB_OUTPUT"
+          echo "ninja=$(command -v ninja)"  >> "$GITHUB_OUTPUT"
+
       - name: Configure Maya engine (CUDA 13)
         if: steps.check.outputs.has_update == 'true'
         run: |
           set -euo pipefail
+          TK="${{ steps.paths.outputs.tk }}"
           cmake -G Ninja -S project-maya -B project-maya/build \
             -DCMAKE_BUILD_TYPE=Release \
             -DMAYA_ENABLE_CUDA=ON \
             -DCMAKE_CUDA_ARCHITECTURES="${{ env.MAYA_ARCHES }}" \
-            -DCUDAToolkit_ROOT="${GITHUB_WORKSPACE}/cuda-13.4"
+            -DCMAKE_CUDA_COMPILER="$TK/bin/nvcc" \
+            -DCUDAToolkit_ROOT="$TK"
 
       - name: Build engine binaries
         if: steps.check.outputs.has_update == 'true'
