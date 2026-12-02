@@ -2,8 +2,8 @@ name: Build Maya engine (CUDA 13)
 
 # Builds the CUDA 13 engine for mw00/project-maya and publishes it as GitHub
 # release assets, so a machine can run the engine from a zip with no CUDA
-# install, no compiler and no build tools. Runs daily (06:00 UTC) and rebuilds
-# only when project-maya's main branch moved since the last build.
+# install, no compiler and no build tools. Runs daily (06:00 UTC) and
+# rebuilds only when project-maya's main branch moved since the last build.
 
 on:
   schedule:
@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 env:
   # CUDA architectures the engine is compiled for. Change to match the
@@ -21,6 +22,12 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # The nvidia/cuda image ships the NVCC compiler, cuDNN headers and the full
+    # CUDA runtime, so the build needs no compiler and no CUDA libraries
+    # installed on the runner.
+    container:
+      image: nvidia/cuda:13.4.1-devel-ubuntu22.04
+      options: --gpus all
     steps:
       - name: Check out this repo
         uses: actions/checkout@v4
@@ -45,6 +52,16 @@ jobs:
           echo "has_update=true" >> "${GITHUB_OUTPUT}"
           echo "project-maya moved (${LAST_SHA:-new repo} -> ${CURRENT_SHA:0:12}). Building."
 
+      - name: Install build tools (apt + pip cache)
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            python3 python3-pip git curl ca-certificates \
+            cmake ninja-build patchelf file
+          python3 -m pip install --no-cache-dir --upgrade pip
+          python3 -m pip install --no-cache-dir ccache
+
       - name: Check out project-maya
         if: steps.check.outputs.has_update == 'true'
         run: |
@@ -53,42 +70,30 @@ jobs:
           git clone --depth 1 --branch main --single-branch --no-tags https://github.com/mw00/project-maya.git
           echo "Checked out project-maya @ $(cd project-maya && git rev-parse HEAD)"
 
-      - name: Install CUDA 13.4
-        if: steps.check.outputs.has_update == 'true'
-        run: bash scripts/install-cuda.sh cuda-13.4
-
-      - name: Install build tools
-        if: steps.check.outputs.has_update == 'true'
-        run: python3 -m pip install --quiet cmake ninja
-
-      - name: Resolve paths
-        id: paths
-        run: |
-          set -euo pipefail
-          # A glob cannot go into $GITHUB_OUTPUT and stay a glob, so resolve it here:
-          # python3.* differs by minor version on the runner. The CUDA toolkit root
-          # is the nvidia/cu13 dir; the cu13/bin/nvcc is what CMAKE_CUDA_COMPILER
-          # and find_package(CUDAToolkit) must see.
-          TK=$(echo "$PWD"/cuda-13.4/.venv/lib/python3.*/site-packages/nvidia/cu13)
-          [ -d "$TK/bin" ] || { echo "no nvcc under $TK" >&2; exit 1; }
-          echo "tk=$TK" >> "$GITHUB_OUTPUT"
-          echo "cmake=$(command -v cmake)" >> "$GITHUB_OUTPUT"
-          echo "ninja=$(command -v ninja)"  >> "$GITHUB_OUTPUT"
+      - name: Cache build directory
+        id: cache-build
+        uses: actions/cache@v4
+        with:
+          path: project-maya/build
+          key: ${{ runner.os }}-build-${{ hashFiles('project-maya/**') }}-cuda-13.4
+          restore-keys: |
+            ${{ runner.os }}-build-
 
       - name: Configure Maya engine (CUDA 13)
-        if: steps.check.outputs.has_update == 'true'
+        if: steps.check.outputs.has_update == 'true' && steps.cache-build.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          TK="${{ steps.paths.outputs.tk }}"
           cmake -G Ninja -S project-maya -B project-maya/build \
             -DCMAKE_BUILD_TYPE=Release \
             -DMAYA_ENABLE_CUDA=ON \
             -DCMAKE_CUDA_ARCHITECTURES="${{ env.MAYA_ARCHES }}" \
-            -DCMAKE_CUDA_COMPILER="$TK/bin/nvcc" \
-            -DCUDAToolkit_ROOT="$TK"
+            -DCMAKE_CUDA_COMPILER="/usr/local/cuda-13.4/bin/nvcc" \
+            -DCUDAToolkit_ROOT="/usr/local/cuda-13.4" \
+            -DCMAKE_BUILD_RPATH="${GITHUB_WORKSPACE}/project-maya/build" \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
 
       - name: Build engine binaries
-        if: steps.check.outputs.has_update == 'true'
+        if: steps.check.outputs.has_update == 'true' && steps.cache-build.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           cmake --build project-maya/build --target maya maya-ik2 maya-ds4 maya-mm3 maya-hy4 maya-ling -j"$(nproc)"
@@ -118,48 +123,30 @@ jobs:
             [ -x "${BIN}/${eng}" ] || { echo "!!! ${BIN}/${eng} missing" >&2; exit 1; }
             mkdir -p "${BUNDLE}/${eng}/lib"
             cp -L "${BIN}/${eng}" "${BUNDLE}/${eng}/${eng}"
-            # Every shared library the engine resolves: copy it beside the binary.
-            ldd "${BUNDLE}/${eng}/${eng}" | awk '
-              / => / { print $3 }
-              !/ => / { print $1 }
-            ' | while read -r so; do
-              case "${so}" in
-                */*) ;;
-                *) continue ;;   # system libs the loader provides
-              esac
-              [ -e "${so}" ] || continue
-              cp -L "${so}" "${BUNDLE}/${eng}/lib/${so##*/}"
+            # Copy the shared libraries the engine loads (CUDA runtime + cuBLAS).
+            ldd "${BUNDLE}/${eng}/${eng}" | awk '/ => / { print $3 }' | while read -r so; do
+              rel=${so#/}
+              if [ -f "${so}" ]; then
+                mkdir -p "${BUNDLE}/${eng}/lib"
+                cp -L "${so}" "${BUNDLE}/${eng}/lib/${rel##*/}"
+              fi
             done
-            # RUNPATH -> $ORIGIN/lib: the engine finds its CUDA runtime beside itself
+            # RUNPATH -> $ORIGIN/lib: the engine resolves its CUDA runtime beside itself
             patchelf --set-rpath '$ORIGIN/lib' "${BUNDLE}/${eng}/${eng}"
-            python3 - "${eng}" <<'PY'
-          import json, sys
-          eng = sys.argv[1]
-          version = open("project-maya/VERSION").read().strip()
-          archs = sorted({int(a) for a in "${{ env.MAYA_ARCHES }}".split(";") if a})
-          payload = {
-            "source": "prebuilt",
-            "engine": eng,
-            "version": version,
-            "archs": archs,
-            "cuda": "13.4",
-            "platform": "linux-x64",
-            "bundles_runtime_libs": True,
-          }
-          with open(f"project-maya/bundle/{eng}/BUILD.json", "w") as f:
-            json.dump(payload, f, indent=1)
-          PY
             echo "bundled ${eng} -> ${BUNDLE}/${eng}"
+          done
+          mkdir -p project-maya/zip
+          for eng in ${ENGINES}; do
+            ( cd "project-maya/bundle/${eng}" && zip -q9 "../zip/${eng}-linux-x64.zip" "${eng}" BUILD.json lib/* )
           done
 
       - name: Gate engines
-        if: steps.check.outputs.has_update == 'true'
+        if: steps.cache-build.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          BUNDLE="project-maya/bundle"
           for eng in maya maya-ik2 maya-ds4 maya-mm3 maya-hy4 maya-ling; do
-            BIN="${BUNDLE}/${eng}/${eng}"
-            [ -f "${BIN}" ] || { echo "!!! ${BIN} missing" >&2; exit 1; }
+            BIN="project-maya/bundle/${eng}/${eng}"
+            [ -f "${BIN}" ] || { echo "!!! ${eng} missing" >&2; exit 1; }
             ldd "${BIN}" | grep -E 'cudart|cublas' >/dev/null \
               || { echo "!!! ${eng} has no CUDA runtime deps" >&2; exit 1; }
             readelf -d "${BIN}" | grep -Fq '$ORIGIN/lib' \
@@ -171,8 +158,8 @@ jobs:
             echo "gate OK: ${eng}"
           done
 
-      - name: Publish release assets
-        if: steps.check.outputs.has_update == 'true'
+      - name: Publish release assets + tag release
+        if: steps.cache-build.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -192,33 +179,7 @@ jobs:
             else
               gh release create "${TAG}" "${ASSET}" \
                 --title "Project Maya engine ${TAG} (CUDA 13.4)" \
-                --notes "Auto-built by this workflow on $(date -u +%Y-%m-%dT%H:%M:Z). The runner, updated to project-maya ${GITHUB_SHA:0:12} (main)."
+                --notes "Auto-built by this workflow. Runner, updated to project-maya ${GITHUB_SHA:0:12}."
             fi
           done
           echo "published ${TAG} with assets: $(IFS=,; echo "${ENGINES[@]/#/  - }")"
-
-      - name: Record build state
-        if: steps.check.outputs.has_update == 'true'
-        run: |
-          set -euo pipefail
-          STATE="${GITHUB_WORKSPACE}/.engine-build-state"
-          SHA="${{ steps.check.outputs.current_main }}"
-          python3 - "${SHA}" <<'PY'
-          import json, sys, datetime
-          sha = sys.argv[1]
-          state = {
-            "sha": sha,
-            "tag": "v" + open("project-maya/VERSION").read().strip(),
-            "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "engine": "project-maya",
-            "cuda": "13.4",
-            "arches": [86, 89, 120],
-          }
-          open("${STATE}", "w").write(json.dumps(state, indent=1) + "\n")
-          PY
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ".engine-build-state"
-          git commit -m "engine build: project-maya ${SHA:0:12}" \
-            -m "Automatically published by the build-maya-engine workflow."
-          git push origin main
