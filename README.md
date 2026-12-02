@@ -1,71 +1,69 @@
-# Strata engine builder
+# Project Maya engine builder (CUDA 13)
 
-Builds the [Strata](https://github.com/Niko1221/Strata) engine for Linux and
-publishes it as a release asset, so the official launcher downloads a finished
-engine instead of trying to compile one on your machine.
+Builds the **CUDA 13 engine for mw00/project-maya** in GitHub Actions and
+publishes it as release assets, so a machine can run the engine from a zip —
+**no CUDA install, no compiler, no build tools on the target PC**.
 
-## Why this exists
+## What's in the release
 
-The launcher compiles its own engine when no prebuilt one fits, and on a current
-distro that path fails twice for reasons that have nothing to do with your setup:
+The workflow publishes one release per project-maya change (tag `v<project-maya
+version>`). Each **model-running engine** gets its own asset, same layout:
+engine binary + `BUILD.json` + `lib/` with the CUDA runtime libraries, and the
+binary's RUNPATH rewritten to `$ORIGIN/lib`:
 
-- **gcc 16 vs CUDA 13.0/13.2.** `crt/host_config.h` refuses `__GNUC__ > 15`.
-  Overriding it with `-allow-unsupported-compiler` gets past the check and then
-  fails harder: nvcc's own frontend cannot parse gcc 16's `<type_traits>`
-  (`__type_identity is undefined` in `include/c++/16/type_traits`). CUDA 13.4
-  raises the limit to `> 16`.
-- **glibc 2.42 vs CUDA 13.0/13.2.** glibc 2.42 added `rsqrt`/`rsqrtf` declared
-  `noexcept(true)`; CUDA declares the same two without it, and the mismatched
-  exception specification is a hard error from
-  `/usr/include/bits/mathcalls.h`. CUDA 13.2 and newer add `noexcept` behind
-  `_NV_GLIBC_VERSION_GE_2_42`.
+| Asset | Engine |
+|---|---|
+| `maya-linux-x64.zip` | main engine — the runner/driver (GLM path) |
+| `maya-ik2-linux-x64.zip` | Inkling 2 |
+| `maya-ds4-linux-x64.zip` | DeepSeek |
+| `maya-mm3-linux-x64.zip` | MiniMax |
+| `maya-hy4-linux-x64.zip` | Hy4-Flash |
+| `maya-ling-linux-x64.zip` | Ling 3.2 |
 
-So the build pins **CUDA 13.4** and takes the compiler the machine already has.
+The helper binaries (`maya-glm-helper` and the tests) are not packaged — the
+engine assets above are what actually run a model.
 
-## Does it need a GPU?
+## How the workflow behaves
 
-No. `CMAKE_CUDA_ARCHITECTURES` is given explicitly, so nvcc only compiles and
-nothing opens a device. A clean checkout was built for `sm_89` on a machine with
-no NVIDIA card: a 55 MB engine, exit 0.
+- Runs **daily at 06:00 UTC** and on `workflow_dispatch` (manual "Run
+  workflow"), to pick up new project-maya commits.
+- Checks `mw00/project-maya` main branch for a new commit since the last build;
+  update detection is a `git ls-remote` SHA compare (no API rate limits).
+- On an update it installs CUDA 13.4 from NVIDIA wheels into `./cuda-13.4`
+  (private toolkit, ~600 MB, no sudo), configures and builds all six engine
+  binaries, bundles each with its CUDA runtime libraries, gates the artifacts,
+  and publishes the release assets. Nothing is installed system-wide.
+- Records the built commit in `.engine-build-state` (committed back to this
+  repo), so a stable project-maya branch means a skipped build.
 
-## Use it
+## Use it on your PC
 
-Run the workflow (`workflow_dispatch`), pick your architecture, and point the
-launcher at the published asset:
+The target PC only needs the zip and an NVIDIA driver — no CUDA install,
+no compiler, no environment variables. The `lib/` folder must stay next to the
+binary (RUNPATH is `$ORIGIN/lib`):
 
 ```bash
-./setup.sh --prebuilt https://github.com/garfi-kod/strata-engine-builder/releases/download/v0.1.41/
+unzip maya-linux-x64.zip      # engine binary, BUILD.json, lib/
+cd maya-linux-x64
+./maya --help                 # engine options (a model is needed for a real run)
+./maya --pack pack/full       # run the engine; flags are the same as project-maya's maya target
 ```
 
-| archs | card |
-|-------|------|
-| `75`  | RTX 20 (Turing) |
-| `86`  | RTX 30 (Ampere) |
-| `89`  | RTX 40 (Ada) |
-| `120` | RTX 50 (Blackwell) |
+The bundled `lib/` must stay next to the binary — that is what makes the
+engine find its CUDA runtime without any install.
 
-Several at once is fine, for a machine with more than one card: `86;89`.
+## Files
 
-The archive contains the engine, `BUILD.json`, and `lib/` with the CUDA runtime
-libraries. The binary's RUNPATH is rewritten to `$ORIGIN/lib`, so it starts
-without a CUDA installation and without an environment variable.
+- `.github/workflows/build-maya-engine.yml` — the auto-build workflow
+- `scripts/install-cuda.sh` — assembles CUDA 13.4 into `./cuda-13.4`
+  (no sudo, no `/usr/local`, about 600 MB instead of the 4.3 GB runfile)
+- `README.md` — this file
 
-## What the gate checks
+## Notes
 
-A green build is not the same as a usable artifact, so the workflow asserts on
-the binary itself: the requested architectures are present in it, it links
-`cudart` (a CPU-only build would pass every other check), its RUNPATH is
-`$ORIGIN`-relative and no absolute build path survived, it prints its version,
-and it fails again once the bundled libraries are moved aside. That last one is
-the control: without it, "it starts" proves nothing.
-
-## Layout
-
-- `scripts/install-cuda.sh` — assembles CUDA 13.4 into `./cuda-13.4` from
-  NVIDIA's pip wheels and the redistributable `cccl` archive. No sudo, no
-  `/usr/local`, about 600 MB instead of the 4.3 GB runfile. Two things the
-  wheels do not provide and CMake needs are added: `lib64/` with the
-  unversioned `libcudart.so` / `libcublas.so` names, and `include/cccl`.
-
-The workflow checks out upstream `Niko1221/Strata` into `engine-src/`; this
-repository carries only the recipe.
+- The repo was created to build the Strata engine (the old workflow is gone).
+  It now builds the project-maya engine instead; the workflow name, asset names
+  and arch set are the values the maintainer chose for their machines, easy to
+  adjust in the workflow file.
+- Release asset names follow `<engine>-linux-x64.zip`. If the launcher on your
+  machine expects a different name, change `ASSET="..."` in the publish step.
