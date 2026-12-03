@@ -178,7 +178,7 @@ jobs:
           done
 
       - name: Gate engines
-        if: steps.check.outputs.has_update == 'true' && steps.cache-build.outputs.cache-hit != 'true'
+        if: steps.check.outputs.has_update == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -197,13 +197,15 @@ jobs:
           done
 
       - name: Publish release assets + tag release
-        if: steps.check.outputs.has_update == 'true' && steps.cache-build.outputs.cache-hit != 'true'
+        if: steps.check.outputs.has_update == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           CURRENT_MAIN: ${{ steps.check.outputs.current_main }}
         shell: bash
         run: |
           set -euo pipefail
+          # gh shells out to git; container uid differs from checkout uid ("dubious ownership").
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
           TAG="v$(cat project-maya/VERSION)"
           echo "release tag: ${TAG}"
           ENGINES="maya maya-ik2 maya-ds4 maya-mm3 maya-hy4 maya-ling"
