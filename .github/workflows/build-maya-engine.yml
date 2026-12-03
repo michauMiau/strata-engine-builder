@@ -40,8 +40,9 @@ jobs:
           # project-maya needs CMake >= 3.24; ubuntu22.04 ships 3.22.1. Pin 3.31 LTS.
           python3 -m pip install --no-cache-dir cmake==3.31.6
 
-          # gh CLI is not in the nvidia/cuda image; provision a current static binary.
-          GH_VERSION=$(curl -sf https://api.github.com/repos/cli/cli/releases/latest | python3 -c "import json,sys;print(json.load(sys.stdin)['tag_name'])")
+          # gh CLI is not in the nvidia/cuda image; provision a pinned static binary.
+          # Pinned: anonymous api.github.com rate limiting can break a runtime version lookup.
+          GH_VERSION=v2.106.0
           GH_NUM=${GH_VERSION#v}
           GH_TGZ=/tmp/gh.tgz
           GH_OK=""
