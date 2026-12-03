@@ -37,7 +37,6 @@ jobs:
             python3 python3-pip git curl ca-certificates zip unzip \
             cmake ninja-build patchelf file
           python3 -m pip install --no-cache-dir --upgrade pip
-          python3 -m pip install --no-cache-dir ccache
 
           # gh CLI is not in the nvidia/cuda image; provision a current static binary.
           GH_VERSION=$(curl -sf https://api.github.com/repos/cli/cli/releases/latest | python3 -c "import json,sys;print(json.load(sys.stdin)['tag_name'])")
