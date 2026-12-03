@@ -28,6 +28,37 @@ jobs:
     container:
       image: nvidia/cuda:13.4.1-devel-ubuntu22.04
     steps:
+      - name: Install build tools (apt + pip cache + gh)
+        shell: bash
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            python3 python3-pip git curl ca-certificates zip unzip \
+            ninja-build patchelf file
+          python3 -m pip install --no-cache-dir --upgrade pip
+          # project-maya needs CMake >= 3.24; ubuntu22.04 ships 3.22.1. Pin 3.31 LTS.
+          python3 -m pip install --no-cache-dir cmake==3.31.6
+
+          # gh CLI is not in the nvidia/cuda image; provision a current static binary.
+          GH_VERSION=$(curl -sf https://api.github.com/repos/cli/cli/releases/latest | python3 -c "import json,sys;print(json.load(sys.stdin)['tag_name'])")
+          GH_NUM=${GH_VERSION#v}
+          GH_TGZ=/tmp/gh.tgz
+          GH_OK=""
+          for attempt in 1 2 3 4 5; do
+            if curl -sSL --fail -o "$GH_TGZ" "https://github.com/cli/cli/releases/download/${GH_VERSION}/gh_${GH_NUM}_linux_amd64.tar.gz"; then
+              GH_OK=1
+              break
+            fi
+            echo "gh download attempt ${attempt} failed; retrying" >&2
+            sleep 10
+          done
+          [ -n "$GH_OK" ] && [ -s "$GH_TGZ" ] || { echo "!!! gh download failed after 5 tries" >&2; exit 1; }
+          [ "$(od -An -tx1 -N2 "$GH_TGZ" | tr -d ' \n')" = "1f8b" ] || { echo "!!! gh download is not gzip" >&2; exit 1; }
+          tar -xzf "$GH_TGZ" -C /tmp
+          install -m 0755 "/tmp/gh_${GH_NUM}_linux_amd64/bin/gh" /usr/local/bin/gh
+          gh --version
+
       - name: Check out this repo
         uses: actions/checkout@v4
 
@@ -51,17 +82,6 @@ jobs:
           fi
           echo "has_update=true" >> "${GITHUB_OUTPUT}"
           echo "project-maya moved (${LAST_SHA:-new repo} -> ${CURRENT_SHA:0:12}). Building."
-
-      - name: Install build tools (apt + pip cache)
-        shell: bash
-        run: |
-          set -euo pipefail
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            python3 python3-pip git curl ca-certificates \
-            cmake ninja-build patchelf file
-          python3 -m pip install --no-cache-dir --upgrade pip
-          python3 -m pip install --no-cache-dir ccache
 
       - name: Check out project-maya
         if: steps.check.outputs.has_update == 'true'
@@ -125,6 +145,9 @@ jobs:
           BUNDLE="project-maya/bundle"
           rm -rf "${BUNDLE}"
           ENGINES="maya maya-ik2 maya-ds4 maya-mm3 maya-hy4 maya-ling"
+          PROJECT_SHA=$(git -C project-maya rev-parse HEAD)
+          MAYA_VERSION=$(cat project-maya/VERSION)
+          ARCHS_JSON=$(printf '%s' "${MAYA_ARCHES}" | tr ';' ',')
           for eng in ${ENGINES}; do
             [ -x "${BIN}/${eng}" ] || { echo "!!! ${BIN}/${eng} missing" >&2; exit 1; }
             mkdir -p "${BUNDLE}/${eng}/lib"
@@ -139,15 +162,23 @@ jobs:
             done
             # RUNPATH -> $ORIGIN/lib: the engine resolves its CUDA runtime beside itself
             patchelf --set-rpath '$ORIGIN/lib' "${BUNDLE}/${eng}/${eng}"
+            printf '{\n  "engine": "%s",\n  "version": "%s",\n  "cuda": "13.4.1",\n  "archs": [%s],\n  "source": "%s",\n  "built_at": "%s"\n}\n' \
+              "${eng}" "${MAYA_VERSION}" "${ARCHS_JSON}" "${PROJECT_SHA}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              > "${BUNDLE}/${eng}/BUILD.json"
             echo "bundled ${eng} -> ${BUNDLE}/${eng}"
           done
           mkdir -p project-maya/zip
           for eng in ${ENGINES}; do
-            ( cd "project-maya/bundle/${eng}" && zip -q9 "../zip/${eng}-linux-x64.zip" "${eng}" BUILD.json lib/* )
+            ZIP_OUT="project-maya/zip/${eng}-linux-x64.zip"
+            ( cd "project-maya/bundle/${eng}" && zip -q9 "${GITHUB_WORKSPACE}/${ZIP_OUT}" "${eng}" BUILD.json lib/* )
+            MEMBERS=$(unzip -Z1 "${ZIP_OUT}")
+            printf '%s\n' "$MEMBERS" | grep -qx "${eng}" || { echo "!!! ${eng} binary not in zip" >&2; exit 1; }
+            printf '%s\n' "$MEMBERS" | grep -qx "BUILD.json" || { echo "!!! BUILD.json not in zip" >&2; exit 1; }
+            printf '%s\n' "$MEMBERS" | grep -q "^lib/" || { echo "!!! no lib/ entries in zip" >&2; exit 1; }
           done
 
       - name: Gate engines
-        if: steps.cache-build.outputs.cache-hit != 'true'
+        if: steps.check.outputs.has_update == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -166,19 +197,18 @@ jobs:
           done
 
       - name: Publish release assets + tag release
-        if: steps.cache-build.outputs.cache-hit != 'true'
+        if: steps.check.outputs.has_update == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          CURRENT_MAIN: ${{ steps.check.outputs.current_main }}
         shell: bash
         run: |
           set -euo pipefail
+          # gh shells out to git; container uid differs from checkout uid ("dubious ownership").
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
           TAG="v$(cat project-maya/VERSION)"
           echo "release tag: ${TAG}"
-          mkdir -p project-maya/zip
           ENGINES="maya maya-ik2 maya-ds4 maya-mm3 maya-hy4 maya-ling"
-          for eng in ${ENGINES}; do
-            ( cd "project-maya/bundle/${eng}" && zip -q9 "../zip/${eng}-linux-x64.zip" "${eng}" BUILD.json lib/* )
-          done
           ls -lh project-maya/zip
           for eng in ${ENGINES}; do
             ASSET="project-maya/zip/${eng}-linux-x64.zip"
@@ -191,3 +221,15 @@ jobs:
             fi
           done
           echo "published ${TAG} with assets: $(IFS=,; echo "${ENGINES[@]/#/  - }")"
+
+          # Record what was built so the next run can skip when project-maya hasn't moved.
+          printf '{"sha": "%s"}\n' "$CURRENT_MAIN" > "${GITHUB_WORKSPACE}/.engine-build-state"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${GITHUB_WORKSPACE}/.engine-build-state"
+          if ! git diff --cached --quiet; then
+            git commit -m "ci: record built project-maya ${CURRENT_MAIN:0:12}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          else
+            echo "engine-build-state unchanged"
+          fi
