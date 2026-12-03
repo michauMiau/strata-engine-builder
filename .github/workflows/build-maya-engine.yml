@@ -33,6 +33,7 @@ jobs:
 
       - name: Check project-maya for updates
         id: check
+        shell: bash
         run: |
           set -euo pipefail
           STATE="${GITHUB_WORKSPACE}/.engine-build-state"
@@ -52,6 +53,7 @@ jobs:
           echo "project-maya moved (${LAST_SHA:-new repo} -> ${CURRENT_SHA:0:12}). Building."
 
       - name: Install build tools (apt + pip cache)
+        shell: bash
         run: |
           set -euo pipefail
           apt-get update
@@ -63,6 +65,7 @@ jobs:
 
       - name: Check out project-maya
         if: steps.check.outputs.has_update == 'true'
+        shell: bash
         run: |
           set -euo pipefail
           rm -rf project-maya
@@ -80,6 +83,7 @@ jobs:
 
       - name: Configure Maya engine (CUDA 13)
         if: steps.check.outputs.has_update == 'true' && steps.cache-build.outputs.cache-hit != 'true'
+        shell: bash
         run: |
           set -euo pipefail
           cmake -G Ninja -S project-maya -B project-maya/build \
@@ -93,12 +97,14 @@ jobs:
 
       - name: Build engine binaries
         if: steps.check.outputs.has_update == 'true' && steps.cache-build.outputs.cache-hit != 'true'
+        shell: bash
         run: |
           set -euo pipefail
           cmake --build project-maya/build --target maya maya-ik2 maya-ds4 maya-mm3 maya-hy4 maya-ling -j"$(nproc)"
 
       - name: Verify engines
         if: steps.check.outputs.has_update == 'true'
+        shell: bash
         run: |
           set -euo pipefail
           for bin in maya maya-ik2 maya-ds4 maya-mm3 maya-hy4 maya-ling; do
@@ -112,6 +118,7 @@ jobs:
 
       - name: Bundle engines
         if: steps.check.outputs.has_update == 'true'
+        shell: bash
         run: |
           set -euo pipefail
           BIN="project-maya/build"
@@ -141,6 +148,7 @@ jobs:
 
       - name: Gate engines
         if: steps.cache-build.outputs.cache-hit != 'true'
+        shell: bash
         run: |
           set -euo pipefail
           for eng in maya maya-ik2 maya-ds4 maya-mm3 maya-hy4 maya-ling; do
@@ -161,6 +169,7 @@ jobs:
         if: steps.cache-build.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           set -euo pipefail
           TAG="v$(cat project-maya/VERSION)"
