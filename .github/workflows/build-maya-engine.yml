@@ -9,6 +9,11 @@ on:
   schedule:
     - cron: '0 6 * * *'   # daily at 06:00 UTC
   workflow_dispatch:      # manual trigger ("Run workflow")
+    inputs:
+      force:
+        description: 'Rebuild even if project-maya has not moved'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -66,6 +71,8 @@ jobs:
       - name: Check project-maya for updates
         id: check
         shell: bash
+        env:
+          FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
           STATE="${GITHUB_WORKSPACE}/.engine-build-state"
@@ -76,7 +83,7 @@ jobs:
           CURRENT_SHA=$(git ls-remote https://github.com/mw00/project-maya.git refs/heads/main | cut -f1)
           echo "last_built=${LAST_SHA:-<none>}" >> "${GITHUB_OUTPUT}"
           echo "current_main=${CURRENT_SHA}" >> "${GITHUB_OUTPUT}"
-          if [ "${LAST_SHA}" = "${CURRENT_SHA}" ]; then
+          if [ "${LAST_SHA}" = "${CURRENT_SHA}" ] && [ "${FORCE:-false}" != "true" ]; then
             echo "has_update=false" >> "${GITHUB_OUTPUT}"
             echo "project-maya has not moved since the last build. Nothing to do."
             exit 0
@@ -154,11 +161,18 @@ jobs:
             mkdir -p "${BUNDLE}/${eng}/lib"
             cp -L "${BIN}/${eng}" "${BUNDLE}/${eng}/${eng}"
             # Copy the shared libraries the engine loads (CUDA runtime + cuBLAS).
+            # Keep CUDA + other non-system libs for portability; skip glibc core + loader so
+            # bundled ubuntu22.04 glibc can't shadow a target host's newer glibc.
             ldd "${BUNDLE}/${eng}/${eng}" | awk '/ => / { print $3 }' | while read -r so; do
               rel=${so#/}
+              base=${rel##*/}
+              case "${base}" in
+                libc.so.*|libm.so.*|libmvec.so.*|libdl.so.*|libpthread.so.*|librt.so.*|libresolv.so.*|libnsl.so.*|libutil.so.*|libcrypt.so.*|libnss_*|ld-linux*|ld-*.so.*|libgcc_s.so.*)
+                  continue ;;
+              esac
               if [ -f "${so}" ]; then
                 mkdir -p "${BUNDLE}/${eng}/lib"
-                cp -L "${so}" "${BUNDLE}/${eng}/lib/${rel##*/}"
+                cp -L "${so}" "${BUNDLE}/${eng}/lib/${base}"
               fi
             done
             # RUNPATH -> $ORIGIN/lib: the engine resolves its CUDA runtime beside itself
