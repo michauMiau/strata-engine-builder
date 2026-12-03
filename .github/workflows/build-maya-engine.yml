@@ -27,7 +27,6 @@ jobs:
     # installed on the runner.
     container:
       image: nvidia/cuda:13.4.1-devel-ubuntu22.04
-      options: --gpus all
     steps:
       - name: Check out this repo
         uses: actions/checkout@v4
