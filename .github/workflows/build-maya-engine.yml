@@ -194,7 +194,7 @@ jobs:
           done
           mkdir -p project-maya/zip
           for eng in ${ENGINES}; do
-            ZIP_OUT="project-maya/zip/${eng}-linux-x64.zip"
+            ZIP_OUT="project-maya/zip/${eng}.zip"
             ( cd "project-maya/bundle/${eng}" && zip -q9 "${GITHUB_WORKSPACE}/${ZIP_OUT}" "${eng}" BUILD.json MAYA-BUILD.json lib/* )
             MEMBERS=$(unzip -Z1 "${ZIP_OUT}")
             printf '%s\n' "$MEMBERS" | grep -qx "${eng}" || { echo "!!! ${eng} binary not in zip" >&2; exit 1; }
@@ -237,7 +237,7 @@ jobs:
           ENGINES="maya maya-ik2 maya-ds4 maya-mm3 maya-hy4 maya-ling"
           ls -lh project-maya/zip
           for eng in ${ENGINES}; do
-            ASSET="project-maya/zip/${eng}-linux-x64.zip"
+            ASSET="project-maya/zip/${eng}.zip"
             if gh release view "${TAG}" >/dev/null 2>&1; then
               gh release upload "${TAG}" "${ASSET}" --clobber
             else
