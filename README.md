@@ -75,7 +75,34 @@ These zips are standalone engines. Two ways to run a model:
    (`build/maya-hy4`, `build/lib`, `build/MAYA-BUILD.json`, `build/BUILD.json`)
    and `maya.py` reports "engine already compiled". `maya-glm-helper` isn't
    packaged (not needed for `maya-hy4`; main `maya` still builds it). See
-   `maya.py` `build_step`.
+   `maya.py` `build_step`. `exe_for_target("maya-hy4")` is `build/maya-hy4`, `STAMP` is `build/MAYA-BUILD.json`.
+
+### Inserting my prebuilt `maya-hy4` + patching `maya.py`
+
+Drop my `maya-hy4.zip` into `mw00/project-maya`. Extract into `project-maya/build/`.
+You need a binary at `build/maya-hy4`, `lib/` at `build/lib`, and `MAYA-BUILD.json` + `BUILD.json`. My zip ships `maya-hy4` + `lib/`, not `maya`. If your tree already has `build/maya-hy4/maya` + `build/maya-hy4/lib`, that layout is not what `maya.py` reads; replace it with mine and `MAYA-BUILD.json`.
+
+```bash
+cd project-maya                                         # a clean mw00/project-maya checkout
+curl -L -o /tmp/maya-hy4.zip https://github.com/michauMiau/maya-engine-builder/releases/latest/download/maya-hy4.zip
+mkdir -p build
+unzip -o /tmp/maya-hy4.zip -d build                      # build/maya-hy4, build/lib, MAYA-BUILD.json, BUILD.json
+ls -la build/maya-hy4 build/MAYA-BUILD.json build/lib    # confirm a FILE at build/maya-hy4
+# keep my lib next to it; RUNPATH is $ORIGIN/lib
+```
+
+Check `meta["src"]` == `python3 -c 'import setup;print(setup.source_hash(setup.ENGINE_SOURCES))'`, `archs` holds your GPU, `"maya-hy4" in targets`, no `--rebuild`, no `--nvcc`, no `--host-compiler`, `build/maya-hy4` is not a directory. `maya.py` then skips compiling.
+
+**No CUDA toolkit (`nvcc`)?** `maya.py` requires it in `check_pc`, and `compile_engine` needs it if anything isn't already prebuilt. `scripts/patch-maya-no-nvcc.py` removes only the `nvcc is None` check. It is not enough on its own: if any `build_step` skip condition fails, `maya.py` calls `compile_engine` with `nvcc=None`, and `Path(nvcc).resolve()` raises `TypeError`, or cmake fails. Use it only with my prebuilt `maya-hy4` + matching `MAYA-BUILD.json`, no `--rebuild`. On no-nvcc hardware, the cleaner paths are my standalone `maya-hy4`, or install CUDA 12+ nvcc.
+
+```bash
+cd project-maya
+python3 /path/to/maya-engine-builder/scripts/patch-maya-no-nvcc.py    # or copy it in and run ./patch-maya-no-nvcc.py
+# needs my prebuilt build/maya-hy4 + build/MAYA-BUILD.json (see above); NOT a no-op for compiling
+# restore any time: cp maya.py.bak maya.py
+```
+
+Diagnose before blaming `nvcc`: run `maya.py` output, `maya-setup.log`, `ls build/`, `ls build/maya-hy4*`, `cat build/MAYA-BUILD.json`, and `python3 -c 'import setup,json;print(setup.source_hash(setup.ENGINE_SOURCES))'`. `archs_in_use` also unions archs from other installed models in `build/`. Failing `nvcc=None`/`TypeError` means a skip condition didn't hold; restore `cp maya.py.bak maya.py`.
 
 ## Setting up hy4-flash (Hy4-Flash)
 
