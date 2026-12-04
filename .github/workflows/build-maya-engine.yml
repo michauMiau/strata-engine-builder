@@ -105,9 +105,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: project-maya/build
-          key: ${{ runner.os }}-build-${{ hashFiles('project-maya/**') }}-cuda-13.4
+          key: ${{ runner.os }}-build-${{ github.repository }}-${{ hashFiles('project-maya/**') }}-cuda-13.4
           restore-keys: |
-            ${{ runner.os }}-build-
+            ${{ runner.os }}-build-${{ github.repository }}-
 
       - name: Configure Maya engine (CUDA 13)
         if: steps.check.outputs.has_update == 'true' && steps.cache-build.outputs.cache-hit != 'true'
