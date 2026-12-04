@@ -46,11 +46,62 @@ binary (RUNPATH is `$ORIGIN/lib`):
 unzip maya-linux-x64.zip      # engine binary, BUILD.json, lib/
 cd maya-linux-x64
 ./maya --help                 # engine options (a model is needed for a real run)
-./maya --pack pack/full       # run the engine; flags are the same as project-maya's maya target
+./maya generate --pack pack/full   # run the engine; flags are the same as project-maya's maya target
 ```
 
 The bundled `lib/` must stay next to the binary — that is what makes the
 engine find its CUDA runtime without any install.
+
+## Using a prebuilt engine with project-maya
+
+These zips are standalone engines. Two ways to run a model:
+
+1. **Standalone (simplest).** Use `maya`/`maya-hy4`/etc. directly (above).
+   No `setup.py`, no `maya.py`, no `maya.sh`, no flags. Needs an NVIDIA
+   GPU + driver; this build targets **sm_86 / sm_89 / sm_120** (RTX 30/40/50;
+   change `MAYA_ARCHES` in the workflow). `libcudart`/`libcublas` are bundled;
+   no CUDA toolkit at runtime.
+2. **Through `mw00/project-maya`'s `maya.sh` / `maya.py`.** Not automatic —
+   **`maya.py` compiles its own engine** into `build/` and has no "use this
+   engine" flag; `--rebuild` forces compiling. Its PC check still requires an
+   **installed CUDA toolkit (`nvcc`)**. To force it to use this engine you
+   must place `maya*` + `lib/` into `project-maya/build/`, keep `lib/` next
+   to the binary, write `build/MAYA-BUILD.json` it reads, and not pass
+   `--rebuild`. `maya.py` only skips compiling when
+   `meta["src"] == setup.source_hash(setup.ENGINE_SOURCES)`, your GPU arch
+   is in `meta["archs"]`, `target in meta["targets"]`, and any `--nvcc` /
+   `--host-compiler` match. **This repo currently ships `BUILD.json`, not
+   `MAYA-BUILD.json`, and no `src`**, so today it is not drop-in for
+   `maya.py` — use mode 1. See `maya.py` `build_step`.
+
+## Setting up hy4-flash (Hy4-Flash)
+
+Model `hy4-flash`, engine `maya-hy4`, model set `peasantsmith/Hy4-Flash-Maya-GGUF`,
+auto-downloaded + packed by project-maya. Needs an NVIDIA GPU (Hy4 build: V100 onward).
+
+**Standalone engine asset from this repo:**
+
+```bash
+unzip maya-hy4-linux-x64.zip        # `maya-hy4`, lib/, BUILD.json; RUNPATH $ORIGIN/lib
+# then feed it a packed Hy4-Flash pack (see project-maya); flags match maya-hy4's target:
+./maya-hy4 generate --pack <hy4-flash-pack-dir>
+```
+
+**Or let project-maya set up the model + pack** (`mw00/project-maya`, needs CUDA
+toolkit; it builds `maya-hy4` unless you point it at the prebuilt above):
+
+```bash
+git clone https://github.com/mw00/project-maya
+cd project-maya
+./maya.sh --model hy4-flash-maya-xs            # downloads + packs Hy4-Flash-Maya-XS, starts dashboard/API
+# choose a size:  ./maya.sh --model hy4-flash-maya-xs --hy4-quant <size>
+# Tencent's own quant set instead:  ./maya.sh --model hy4-flash-q4_k_m
+```
+
+`--model hy4-flash-maya-xs` selects the Maya-XS size of `hy4-flash`; `--hy4-quant`
+picks the quant (`maya-xs`/`maya-s`/… + `q4_k_m`; `maya.sh` lists what's uploaded);
+no flag `hy4-flash` asks you. Everything after that (context, GPU split, port…)
+is `maya.py` as usual.
 
 ## Files
 
