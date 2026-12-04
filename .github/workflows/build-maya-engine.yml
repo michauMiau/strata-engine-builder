@@ -155,6 +155,12 @@ jobs:
           ENGINES="maya maya-ik2 maya-ds4 maya-mm3 maya-hy4 maya-ling"
           PROJECT_SHA=$(git -C project-maya rev-parse HEAD)
           MAYA_VERSION=$(cat project-maya/VERSION)
+          # What maya.py reads to decide the engine is already compiled (build_step): a `src` fingerprint of THIS
+          # project-maya checkout + my archs + targets + backend; CUDA libs are bundled under lib/ (RUNPATH $ORIGIN/lib).
+          SRC_HASH=$(cd project-maya && python3 -c 'import setup; print(setup.source_hash(setup.ENGINE_SOURCES))')
+          LLAMA_COMMIT=$(cd project-maya && python3 -c 'import setup; print(setup.LLAMA_CPP_COMMIT)')
+          NVCC_VER=$(nvcc --version | sed -n 's/.*release \([0-9.]*\).*/\1/p' | head -n1 || true)
+          echo "source_hash=${SRC_HASH} llama=${LLAMA_COMMIT} nvcc=${NVCC_VER}"
           ARCHS_JSON=$(printf '%s' "${MAYA_ARCHES}" | tr ';' ',')
           for eng in ${ENGINES}; do
             [ -x "${BIN}/${eng}" ] || { echo "!!! ${BIN}/${eng} missing" >&2; exit 1; }
@@ -180,15 +186,20 @@ jobs:
             printf '{\n  "engine": "%s",\n  "version": "%s",\n  "cuda": "13.4.1",\n  "archs": [%s],\n  "source": "%s",\n  "built_at": "%s"\n}\n' \
               "${eng}" "${MAYA_VERSION}" "${ARCHS_JSON}" "${PROJECT_SHA}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
               > "${BUNDLE}/${eng}/BUILD.json"
+            # Project-maya drop-in stamp: makes `maya.py` skip recompiling this engine (build_step), given a
+            # CUDA toolkit (check_pc) + your GPU arch in `archs` (this build) + matching project-maya src.
+            python3 -c 'import json,sys;eng,src,archs,nvcc,llama,out=sys.argv[1:7];json.dump({"src":src,"archs":json.loads("["+archs+"]"),"gpu_ids":[],"nvcc":nvcc,"host_compiler":"g++","llama":llama,"lib_dirs":[],"backend":"cuda","targets":[eng]},open(out,"w"),indent=1)' \
+              "${eng}" "${SRC_HASH}" "${ARCHS_JSON}" "${NVCC_VER}" "${LLAMA_COMMIT}" "${BUNDLE}/${eng}/MAYA-BUILD.json"
             echo "bundled ${eng} -> ${BUNDLE}/${eng}"
           done
           mkdir -p project-maya/zip
           for eng in ${ENGINES}; do
             ZIP_OUT="project-maya/zip/${eng}-linux-x64.zip"
-            ( cd "project-maya/bundle/${eng}" && zip -q9 "${GITHUB_WORKSPACE}/${ZIP_OUT}" "${eng}" BUILD.json lib/* )
+            ( cd "project-maya/bundle/${eng}" && zip -q9 "${GITHUB_WORKSPACE}/${ZIP_OUT}" "${eng}" BUILD.json MAYA-BUILD.json lib/* )
             MEMBERS=$(unzip -Z1 "${ZIP_OUT}")
             printf '%s\n' "$MEMBERS" | grep -qx "${eng}" || { echo "!!! ${eng} binary not in zip" >&2; exit 1; }
             printf '%s\n' "$MEMBERS" | grep -qx "BUILD.json" || { echo "!!! BUILD.json not in zip" >&2; exit 1; }
+            printf '%s\n' "$MEMBERS" | grep -qx "MAYA-BUILD.json" || { echo "!!! MAYA-BUILD.json not in zip" >&2; exit 1; }
             printf '%s\n' "$MEMBERS" | grep -q "^lib/" || { echo "!!! no lib/ entries in zip" >&2; exit 1; }
           done
 
