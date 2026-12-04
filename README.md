@@ -83,8 +83,9 @@ auto-downloaded + packed by project-maya. Needs an NVIDIA GPU (Hy4 build: V100 o
 
 ```bash
 unzip maya-hy4-linux-x64.zip        # `maya-hy4`, lib/, BUILD.json; RUNPATH $ORIGIN/lib
-# then feed it a packed Hy4-Flash pack (see project-maya); flags match maya-hy4's target:
-./maya-hy4 generate --pack <hy4-flash-pack-dir>
+# pack the Hy4-Flash GGUF first with tools/hy4/pack_gguf.py (writes <model>/maya-hy4); feed it that pack:
+./maya-hy4 --pack <model>/maya-hy4 (--ids @file [--gen N] | --kld ref.kld)
+# `maya-hy4` is NOT main `maya`: no `generate`, no `--serve`, no raw GGUF, no `--help`; `maya.sh`/`maya.py` handle serving
 ```
 
 **Or let project-maya set up the model + pack** (`mw00/project-maya`, needs CUDA
