@@ -91,9 +91,7 @@ ls -la build/maya-hy4 build/MAYA-BUILD.json build/lib    # confirm a FILE at bui
 # keep my lib next to it; RUNPATH is $ORIGIN/lib
 ```
 
-Check `meta["src"]` == `python3 -c 'import setup;print(setup.source_hash(setup.ENGINE_SOURCES))'`, `archs` holds your GPU, `"maya-hy4" in targets`, no `--rebuild`, no `--nvcc`, no `--host-compiler`, `build/maya-hy4` is not a directory. `maya.py` then skips compiling.
-
-**No CUDA toolkit (`nvcc`)?** `maya.py` requires it in `check_pc`, and `compile_engine` needs it if anything isn't already prebuilt. `scripts/patch-maya-no-nvcc.py` removes only the `nvcc is None` check. It is not enough on its own: if any `build_step` skip condition fails, `maya.py` calls `compile_engine` with `nvcc=None`, and `Path(nvcc).resolve()` raises `TypeError`, or cmake fails. Use it only with my prebuilt `maya-hy4` + matching `MAYA-BUILD.json`, no `--rebuild`. On no-nvcc hardware, the cleaner paths are my standalone `maya-hy4`, or install CUDA 12+ nvcc.
+**No CUDA toolkit (`nvcc`) `maya.py` requires it in `check_pc`, and `compile_engine` needs it if anything isn't already prebuilt. `scripts/patch-maya-no-nvcc.py` removes only the `nvcc is None` check.
 
 ```bash
 cd project-maya
@@ -101,8 +99,6 @@ python3 /path/to/maya-engine-builder/scripts/patch-maya-no-nvcc.py    # or copy 
 # needs my prebuilt build/maya-hy4 + build/MAYA-BUILD.json (see above); NOT a no-op for compiling
 # restore any time: cp maya.py.bak maya.py
 ```
-
-Diagnose before blaming `nvcc`: run `maya.py` output, `maya-setup.log`, `ls build/`, `ls build/maya-hy4*`, `cat build/MAYA-BUILD.json`, and `python3 -c 'import setup,json;print(setup.source_hash(setup.ENGINE_SOURCES))'`. `archs_in_use` also unions archs from other installed models in `build/`. Failing `nvcc=None`/`TypeError` means a skip condition didn't hold; restore `cp maya.py.bak maya.py`.
 
 ## Setting up hy4-flash (Hy4-Flash)
 
@@ -120,32 +116,8 @@ unzip maya-hy4.zip             # `maya-hy4`, lib/, BUILD.json, MAYA-BUILD.json; 
 
 **Or let project-maya set up the model + pack** (`mw00/project-maya`, needs CUDA
 toolkit; it builds `maya-hy4` unless you point it at the prebuilt above):
+## Additional Scripts
 
-```bash
-git clone https://github.com/mw00/project-maya
-cd project-maya
-./maya.sh --model hy4-flash-maya-xs            # downloads + packs Hy4-Flash-Maya-XS, starts dashboard/API
-# choose a size:  ./maya.sh --model hy4-flash-maya-xs --hy4-quant <size>
-# Tencent's own quant set instead:  ./maya.sh --model hy4-flash-q4_k_m
-```
-
-`--model hy4-flash-maya-xs` selects the Maya-XS size of `hy4-flash`; `--hy4-quant`
-picks the quant (`maya-xs`/`maya-s`/… + `q4_k_m`; `maya.sh` lists what's uploaded);
-no flag `hy4-flash` asks you. Everything after that (context, GPU split, port…)
-is `maya.py` as usual.
-
-## Files
-
-- `.github/workflows/build-maya-engine.yml` — the auto-build workflow
 - `scripts/install-cuda.sh` — assembles CUDA 13.4 into `./cuda-13.4`
-  (no sudo, no `/usr/local`, about 600 MB instead of the 4.3 GB runfile)
-- `README.md` — this file
-
-## Notes
-
-- The repo was created to build the Strata engine (the old workflow is gone).
-  It now builds the project-maya engine instead; the workflow name, asset names
-  and arch set are the values the maintainer chose for their machines, easy to
-  adjust in the workflow file.
-- Release asset names follow `<engine>.zip`. If the launcher on your
-  machine expects a different name, change `ASSET="..."` in the publish step.
+  (no touching system dirs, about 600 MB instead of the 4.3 GB runfile)
+- `scripts/patch-maya-no-nvcc.py` - patches `maya.py` to not require having NVCC installed
