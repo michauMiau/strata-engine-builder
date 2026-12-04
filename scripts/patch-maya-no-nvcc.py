@@ -12,7 +12,8 @@ prebuilt engine and no CUDA toolkit, `check_pc` would pass and `compile_engine`/
 fail anyway; my engine does not ship `nvcc`. `maya.py` still needs an NVIDIA GPU + driver + CUDA
 runtime libs (the engine bundles its own in `lib/`).
 
-Usage: python3 patch-maya-no-nvcc.py /path/to/project-maya
+Usage: python3 patch-maya-no-nvcc.py [/path/to/project-maya]
+Path is optional and defaults to `.`: copy this script into a project-maya checkout and run it there with no argument.
 """
 import shutil
 import sys
@@ -23,9 +24,9 @@ MARK = 'pass  # patched: prebuilt engine; no CUDA toolkit (nvcc) required'
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
+    if len(sys.argv) > 2:
         sys.exit(__doc__)
-    root = Path(sys.argv[1]).expanduser().resolve()
+    root = Path(sys.argv[1] if len(sys.argv) == 2 else ".").expanduser().resolve()
     f = root / "maya.py"
     if not f.is_file():
         sys.exit(f"not a project-maya checkout: {f} missing")
