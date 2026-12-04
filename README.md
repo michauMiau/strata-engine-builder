@@ -13,12 +13,12 @@ binary's RUNPATH rewritten to `$ORIGIN/lib`:
 
 | Asset | Engine |
 |---|---|
-| `maya-linux-x64.zip` | main engine — the runner/driver (GLM path) |
-| `maya-ik2-linux-x64.zip` | Inkling 2 |
-| `maya-ds4-linux-x64.zip` | DeepSeek |
-| `maya-mm3-linux-x64.zip` | MiniMax |
-| `maya-hy4-linux-x64.zip` | Hy4-Flash |
-| `maya-ling-linux-x64.zip` | Ling 3.2 |
+| `maya.zip` | main engine — the runner/driver (GLM path) |
+| `maya-ik2.zip` | Inkling 2 |
+| `maya-ds4.zip` | DeepSeek |
+| `maya-mm3.zip` | MiniMax |
+| `maya-hy4.zip` | Hy4-Flash |
+| `maya-ling.zip` | Ling 3.2 |
 
 The helper binaries (`maya-glm-helper` and the tests) are not packaged — the
 engine assets above are what actually run a model.
@@ -43,8 +43,7 @@ no compiler, no environment variables. The `lib/` folder must stay next to the
 binary (RUNPATH is `$ORIGIN/lib`):
 
 ```bash
-unzip maya-linux-x64.zip      # engine binary, BUILD.json, lib/
-cd maya-linux-x64
+unzip maya.zip                 # engine binary, BUILD.json, MAYA-BUILD.json, lib/
 ./maya --help                 # engine options (a model is needed for a real run)
 ./maya generate --pack pack/full   # run the engine; flags are the same as project-maya's maya target
 ```
@@ -86,7 +85,7 @@ auto-downloaded + packed by project-maya. Needs an NVIDIA GPU (Hy4 build: V100 o
 **Standalone engine asset from this repo:**
 
 ```bash
-unzip maya-hy4-linux-x64.zip        # `maya-hy4`, lib/, BUILD.json; RUNPATH $ORIGIN/lib
+unzip maya-hy4.zip             # `maya-hy4`, lib/, BUILD.json, MAYA-BUILD.json; RUNPATH $ORIGIN/lib
 # pack the Hy4-Flash GGUF first with tools/hy4/pack_gguf.py (writes <model>/maya-hy4); feed it that pack:
 ./maya-hy4 --pack <model>/maya-hy4 (--ids @file [--gen N] | --kld ref.kld)
 # `maya-hy4` is NOT main `maya`: no `generate`, no `--serve`, no raw GGUF, no `--help`; `maya.sh`/`maya.py` handle serving
@@ -121,5 +120,5 @@ is `maya.py` as usual.
   It now builds the project-maya engine instead; the workflow name, asset names
   and arch set are the values the maintainer chose for their machines, easy to
   adjust in the workflow file.
-- Release asset names follow `<engine>-linux-x64.zip`. If the launcher on your
+- Release asset names follow `<engine>.zip`. If the launcher on your
   machine expects a different name, change `ASSET="..."` in the publish step.
