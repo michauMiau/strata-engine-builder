@@ -66,13 +66,17 @@ These zips are standalone engines. Two ways to run a model:
    engine" flag; `--rebuild` forces compiling. Its PC check still requires an
    **installed CUDA toolkit (`nvcc`)**. To force it to use this engine you
    must place `maya*` + `lib/` into `project-maya/build/`, keep `lib/` next
-   to the binary, write `build/MAYA-BUILD.json` it reads, and not pass
-   `--rebuild`. `maya.py` only skips compiling when
-   `meta["src"] == setup.source_hash(setup.ENGINE_SOURCES)`, your GPU arch
-   is in `meta["archs"]`, `target in meta["targets"]`, and any `--nvcc` /
-   `--host-compiler` match. **This repo currently ships `BUILD.json`, not
-   `MAYA-BUILD.json`, and no `src`**, so today it is not drop-in for
-   `maya.py` — use mode 1. See `maya.py` `build_step`.
+   to the binary, not pass `--rebuild`. **This repo ships `MAYA-BUILD.json`**
+   (`src` = `setup.source_hash(setup.ENGINE_SOURCES)` for the exact
+   project-maya commit, `archs`=[86,89,120], `targets`, `backend`, `nvcc` /
+   `host_compiler`, `llama`, `lib_dirs`, bundled `lib/`→`$ORIGIN/lib`), so
+   `maya.py` only skips compiling when `meta["src"]` matches, your GPU arch
+   is in `archs` (sm_86/89/120), `target in targets`, and any `--nvcc` /
+   `--host-compiler` match. Extract into `project-maya/build/`
+   (`build/maya-hy4`, `build/lib`, `build/MAYA-BUILD.json`, `build/BUILD.json`)
+   and `maya.py` reports "engine already compiled". `maya-glm-helper` isn't
+   packaged (not needed for `maya-hy4`; main `maya` still builds it). See
+   `maya.py` `build_step`.
 
 ## Setting up hy4-flash (Hy4-Flash)
 
